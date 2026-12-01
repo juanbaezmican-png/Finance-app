@@ -240,7 +240,7 @@ textarea.input{border-radius:16px}
 
 /* ============ Utilidades ============ */
 const KEY = 'misfinanzas_v1';
-const APP_VERSION = '2026-11-27.3';
+const APP_VERSION = '2026-12-01.1';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
 const pad = n => String(n).padStart(2,'0');
@@ -352,7 +352,8 @@ function runRecurring(){
         if(date<=t){
           const pf = S.plans && S.plans[m] && S.plans[m].fixed && S.plans[m].fixed[r.id];
           if(pf && pf.off){ r.generated.push(m); m=addMonths(m,1); continue; }
-          S.movements.push({id:uid(),type:r.type,amount: pf && pf.amount!=null ? pf.amount : (r.pct ? round2(planIncome(m)*r.pct/100) : r.amount),categoryId:r.categoryId,date,method:r.method||'Domiciliación',accountId:r.accountId||'',pocketId:r.pocketId||'',note:r.name,recurringId:r.id,sample:!!r.sample});
+          if(!recActive(r, m)){ r.generated.push(m); m=addMonths(m,1); continue; }
+          S.movements.push({id:uid(),type:r.type,amount: pf && pf.amount!=null ? pf.amount : recAmount(r, m),categoryId:r.categoryId,date,method:r.method||'Domiciliación',accountId:r.accountId||'',pocketId:r.pocketId||'',note:r.name,recurringId:r.id,sample:!!r.sample});
           r.generated.push(m); n++;
         }
       }
@@ -540,7 +541,12 @@ function viewPockets(){
   <div class="card section"><h2>Pockets de Revolut <button class="btn sm" onclick="App.editPocket()">+ Nuevo pocket</button></h2>
   ${S.pockets.length?`<div class="pockets">${S.pockets.map(p=>{ const sp=pocketSpent(p.id,ui.month), l=level(sp,alloc(p,ui.month)), left=pocketLeft(p,ui.month), real=ui.month===currentPlanMonth()&&pocketBalance(p)!=null;
     return `<div class="pocket" onclick="App.pocketDetail('${p.id}')"><div class="top"><span>${p.icon}</span><span>${esc(p.name)}</span>${l?`<span class="tag ${l}">${l==='over'?'Pasado':'Casi vacío'}</span>`:''}</div><div class="left num ${left<0?'red':''}">${eur(left)}</div><div class="of">${real?'saldo en Revolut':'quedan'} · plan ${eur(alloc(p,ui.month),0)}${metidoReal(p,ui.month)?` · metido ${eur(metidoReal(p,ui.month),0)}`:''} · gastado ${eur(sp,0)}</div><div class="prog ${l}"><i style="width:${Math.min(alloc(p,ui.month)?sp/alloc(p,ui.month)*100:0,100)}%;${l?'':`background:${p.color}`}"></i></div></div>`; }).join('')}</div>${(()=>{ const revOn=(S.bank?.accounts||[]).some(a=>/revolut/i.test(a.aspsp||'')); const miss=S.pockets.filter(p=>revOn && pocketBalance(p)==null);
-      return miss.length?`<p class="hint red">Revolut no está enviando ${miss.map(p=>'<b>'+esc(p.name)+'</b>').join(', ')}: sus gastos y traspasos no llegan. En Ajustes → Gestionar bancos, vuelve a conectar Revolut y marca todos los pockets.</p>`:''; })()}<p class="hint">Cada pocket tiene su tarjeta. Al apuntar un gasto elige el pocket y se descontará de aquí. Toca un pocket para ver sus movimientos o editarlo.</p>`
+      const accOf=p=>(S.bank?.accounts||[]).find(x=>x.uid===p.bankUid);
+      const stale=S.pockets.filter(p=>{ const a=accOf(p); return a && a.valid_until && new Date(a.valid_until)<new Date(); });
+      const msg=[];
+      if(miss.length) msg.push(`Revolut no está enviando ${miss.map(p=>'<b>'+esc(p.name)+'</b>').join(', ')}: sus gastos no llegan.`);
+      if(stale.length) msg.push(`El permiso de Revolut para ${stale.map(p=>'<b>'+esc(p.name)+'</b>').join(', ')} caducó el ${shortDate(accOf(stale[0]).valid_until.slice(0,10))}: ves sus datos hasta ese día, pero ya no se actualizan.`);
+      return msg.length?`<p class="hint red">${msg.join(' ')} Para arreglarlo: Ajustes → Gestionar bancos → Conectar en Revolut, y marca <b>todos</b> los pockets.</p>`:''; })()}<p class="hint">Cada pocket tiene su tarjeta. Al apuntar un gasto elige el pocket y se descontará de aquí. Toca un pocket para ver sus movimientos o editarlo.</p>`
   :`<div class="empty"><span class="big">${ic('wallet')}</span>Aún no tienes pockets. Crea uno por cada pocket de Revolut (p. ej. Súper, Ocio, Comer fuera) con lo que le asignas al mes.<br><br><button class="btn primary" onclick="App.editPocket()">+ Crear pocket</button></div>`}</div>
   <div class="card section"><h2>Mis cuentas <small>${perLabel(ui.month)}</small></h2><div class="accounts">${S.accounts.map(a=>{ const f=accFlows(a.id);
     const bal = (S.bank?.accounts||[]).filter(x=>appAccountFor({aspsp:x.aspsp})===a.id && x.balance && Number.isFinite(x.balance.amount)).reduce((s,x)=>s+x.balance.amount,0);
@@ -673,7 +679,7 @@ function planFor(ym, keep){
   // Un mes nuevo empieza copiando el plan del anterior
   let prev=null; for(let i=1;i<=12 && !prev;i++) prev=S.plans[addMonths(ym,-i)];
   const p = { income:null, fixed:{}, extras:[], pockets:{}, saving:0 };
-  if(prev){ if(prev.incomeManual && !S.incomeForecast){ p.income=prev.income; } p.saving=prev.saving||0; p.pockets={...prev.pockets}; for(const [k,v] of Object.entries(prev.fixed||{})) if(!S.recurring.find(r=>r.id===k)?.pct) p.fixed[k]={ amount:v.amount, off:false }; }
+  if(prev){ if(prev.incomeManual && !S.incomeForecast){ p.income=prev.income; } p.saving=prev.saving||0; p.pockets={...prev.pockets}; for(const [k,v] of Object.entries(prev.fixed||{})){ const rr=S.recurring.find(r=>r.id===k); if(rr && !rr.pct && !(rr.changes||[]).length) p.fixed[k]={ amount:v.amount, off:false }; } }
   if(keep || ym<=currentPlanMonth()) S.plans[ym]=p;
   return p;
 }
@@ -686,9 +692,23 @@ function planIncome(ym){ const p=planFor(ym);
   if(p.income!=null) return p.income;
   return round2(S.recurring.filter(r=>r.active && r.type==='ingreso').reduce((a,r)=>a+r.amount,0)); }
 const receivedIncome = ym => round2(S.movements.filter(m=>m.type==='ingreso' && m.categoryId==='nomina' && m.date && planMonthOf(m.date)===ym).reduce((a,m)=>a+m.amount,0));
+// ¿Toca este gasto fijo en el mes ym? (desde / hasta, ambos opcionales)
+const recActive = (r, ym) => (!r.fromYm || ym>=r.fromYm) && (!r.untilYm || ym<=r.untilYm);
+// Importe de un gasto fijo en un mes: % de los ingresos, o el último cambio de importe vigente, o el importe base
+function recAmount(r, ym){
+  if(r.pct) return round2(planIncome(ym)*r.pct/100);
+  const ch = (r.changes||[]).filter(c=>c.from && c.from<=ym).sort((a,b)=>a.from.localeCompare(b.from)).pop();
+  return round2(ch ? ch.amount : r.amount);
+}
+function recPeriodText(r){
+  const parts=[];
+  if(r.fromYm) parts.push('desde '+monthLabel(r.fromYm));
+  if(r.untilYm) parts.push('hasta '+monthLabel(r.untilYm));
+  return parts.join(' · ');
+}
 function fixedItems(ym){
   const p=planFor(ym);
-  const rec = S.recurring.filter(r=>r.active && r.type==='gasto').map(r=>({ kind:'fixed', id:r.id, name:r.name, categoryId:r.categoryId, accountId:r.accountId, day:r.day, isSub:r.isSub||r.categoryId==='subs', amount: p.fixed[r.id]?.amount ?? (r.pct ? round2(planIncome(ym)*r.pct/100) : r.amount), pct: r.pct||null, off: !!p.fixed[r.id]?.off, paid: p.fixed[r.id]?.paid }));
+  const rec = S.recurring.filter(r=>r.active && r.type==='gasto' && recActive(r, ym)).map(r=>({ kind:'fixed', id:r.id, name:r.name, categoryId:r.categoryId, accountId:r.accountId, day:r.day, isSub:r.isSub||r.categoryId==='subs', amount: p.fixed[r.id]?.amount ?? recAmount(r, ym), pct: r.pct||null, period: recPeriodText(r), off: !!p.fixed[r.id]?.off, paid: p.fixed[r.id]?.paid }));
   const ex = (p.extras||[]).map(e=>({ kind:'extra', id:e.id, name:e.name, categoryId:e.categoryId, accountId:e.accountId, day:e.day||'', amount:e.amount, off:false, paid:e.paid }));
   const items=[...rec, ...ex].sort((a,b)=>(+a.day||32)-(+b.day||32));
   // ¿Ya se ha pagado? Se busca en los movimientos del mes un gasto con importe parecido y el mismo nombre, categoría o cuenta
@@ -763,7 +783,7 @@ function viewPlanMonth(){
   <div class="card section"><h2>2. Gastos fijos y cuotas <small>${pt.items.filter(i=>!i.off&&i.isPaid).length} de ${pt.items.filter(i=>!i.off).length} pagados · ${eur(pt.paid,0)} de ${eur(pt.fixed,0)}</small></h2>
     <p class="hint" style="margin:-6px 0 4px">Ajusta el importe de este mes o quita lo que no toque. Se marcan como pagados al aparecer en el banco.</p>
     ${pt.items.length?pt.items.map(it=>{ const c=cat(it.categoryId), a=acc(it.accountId);
-      return `<div class="item pi" style="${it.off?'opacity:.45':''}"><div class="ico${it.isPaid?' paid':''}" title="${it.isPaid?'Pagado':'Pendiente'}">${it.isPaid?'✓':c.icon}</div><div class="body"><div class="t"><span>${esc(it.name)}${it.kind==='extra'?'<span class="tag rec">solo este mes</span>':''}${it.pct?`<span class="tag rec">${fmtNum(it.pct, it.pct%1?1:0)} % de ingresos</span>`:''}</span></div><div class="s"><span>${it.off?'No toca este mes':it.isPaid?`<span class="green">Pagado</span>${it.paidMov?' · '+shortDate(it.paidMov.date):''}`:`Pendiente${it.day?' · día '+it.day:''}`}${a?' · '+esc(a.name):''}</span></div></div>
+      return `<div class="item pi" style="${it.off?'opacity:.45':''}"><div class="ico${it.isPaid?' paid':''}" title="${it.isPaid?'Pagado':'Pendiente'}">${it.isPaid?'✓':c.icon}</div><div class="body"><div class="t"><span>${esc(it.name)}${it.kind==='extra'?'<span class="tag rec">solo este mes</span>':''}${it.pct?`<span class="tag rec">${fmtNum(it.pct, it.pct%1?1:0)} % de ingresos</span>`:''}${it.period?`<span class="tag rec">${esc(it.period)}</span>`:''}</span></div><div class="s"><span>${it.off?'No toca este mes':it.isPaid?`<span class="green">Pagado</span>${it.paidMov?' · '+shortDate(it.paidMov.date):''}`:`Pendiente${it.day?' · día '+it.day:''}`}${a?' · '+esc(a.name):''}</span></div></div>
         ${it.off?'':moneyInput(it.amount, `App.planSet('${ym}','${it.kind}','${it.id}',this.value)`, it.name)}
         <button class="btn sm ghost" style="padding:6px 8px" onclick="App.planItemMenu('${ym}','${it.kind}','${it.id}')" aria-label="Opciones">⋯</button></div>`; }).join('')
       :'<div class="empty">Añade tus cuotas, recibos y suscripciones. Se guardan para todos los meses.</div>'}
@@ -882,7 +902,7 @@ function viewSettings(){
   <div class="grid g2">
     <div class="card settings-list"><h2>Gastos fijos, cuotas y suscripciones <button class="btn sm" onclick="App.editRecurring()">+ Nuevo</button></h2>
       <p class="hint" style="margin:-4px 0 6px">${S.settings.syncUrl&&S.settings.syncPass?'Son la base del plan de cada mes (pestaña Plan). Los pagos reales llegan del banco.':'Se apuntan solos cada mes el día indicado y aparecen en el plan de cada mes.'}</p>
-      ${recs.length?recs.map(r=>{ const c=cat(r.categoryId), a=acc(r.accountId); return `<div class="item" onclick="App.editRecurring('${r.id}')"><div class="ico" style="background:${c.color}22">${c.icon}</div><div class="body"><div class="t"><span>${esc(r.name)}${r.active?'':' <span class="tag warn">pausado</span>'}</span><span class="num ${r.type==='ingreso'?'green':''}">${r.pct?fmtNum(r.pct, r.pct%1?1:0)+' % ingresos':(r.type==='ingreso'?'+':'-')+eur(r.amount)}</span></div><div class="s"><span>Día ${r.day} de cada mes${a?' · '+esc(a.name):''}</span></div></div></div>`; }).join(''):'<div class="empty">Nómina, coche, gimnasio, Netflix… añádelos y se apuntarán solos.</div>'}
+      ${recs.length?recs.map(r=>{ const c=cat(r.categoryId), a=acc(r.accountId); return `<div class="item" onclick="App.editRecurring('${r.id}')"><div class="ico" style="background:${c.color}22">${c.icon}</div><div class="body"><div class="t"><span>${esc(r.name)}${r.active?'':' <span class="tag warn">pausado</span>'}</span><span class="num ${r.type==='ingreso'?'green':''}">${r.pct?fmtNum(r.pct, r.pct%1?1:0)+' % ingresos':(r.type==='ingreso'?'+':'-')+eur(r.amount)}</span></div><div class="s"><span>Día ${r.day} de cada mes${a?' · '+esc(a.name):''}${recPeriodText(r)?' · '+esc(recPeriodText(r)):''}${(r.changes||[]).length?' · '+(r.changes.length)+' cambio'+(r.changes.length>1?'s':'')+' de importe':''}</span></div></div></div>`; }).join(''):'<div class="empty">Nómina, coche, gimnasio, Netflix… añádelos y se apuntarán solos.</div>'}
     </div>
     <div class="card settings-list"><h2>Categorías de gasto <button class="btn sm" onclick="App.editCategory(null,'gasto')">+ Nueva</button></h2>${catList('gasto')}</div>
     <div class="card settings-list"><h2>Categorías de ingreso <button class="btn sm" onclick="App.editCategory(null,'ingreso')">+ Nueva</button></h2>${catList('ingreso')}</div>
@@ -1070,6 +1090,17 @@ function editRecurring(id, preset={}){
     <div class="field"><label>Cuenta</label><select class="select" id="rAcc">${opts(S.accounts.map(a=>[a.id,`${a.icon} ${a.name}`]), st.accountId, 'Sin especificar')}</select></div></div>
     <div class="f2"><div class="field"><label>Método</label><select class="select" id="rMethod">${opts(METODOS.map(x=>[x,x]), st.method)}</select></div>
     <div class="field" id="rPocketF"><label>Pocket</label><select class="select" id="rPocket">${opts(S.pockets.map(p=>[p.id,`${p.icon} ${p.name}`]), st.pocketId, 'Ninguno')}</select></div></div>
+    <div class="field" style="margin-top:4px"><label>¿Cuánto tiempo dura?</label>
+      <div class="seg" id="rDur"><button type="button" data-d="always" class="${st.untilYm?'':'on'}">Todos los meses</button><button type="button" data-d="until" class="${st.untilYm?'on':''}">Hasta un mes</button></div>
+      <div class="f2" id="rDurF" style="${st.untilYm?'':'display:none'}"><div class="field"><label>Desde (opcional)</label><input class="input" type="month" id="rFrom" value="${esc(st.fromYm||'')}"></div><div class="field"><label>Último mes</label><input class="input" type="month" id="rUntil" value="${esc(st.untilYm||'')}"></div></div>
+    </div>
+    <div class="field" id="rChF" style="${st.pct?'display:none':''}"><label>Cambios de importe (opcional)</label>
+      <div id="rChList"></div>
+      <div class="f2" style="margin-top:6px"><input class="input" type="month" id="rChFrom" aria-label="Desde el mes"><input class="input" id="rChAmt" inputmode="decimal" placeholder="Nuevo importe €" aria-label="Nuevo importe"></div>
+      <button type="button" class="btn sm" id="rChAdd" style="margin-top:8px">+ Añadir cambio de importe</button>
+      <p class="hint">Ejemplo: 100 € al mes y, desde marzo, 30 €. Pon el mes desde el que cambia y el nuevo importe.</p>
+      <p class="hint">Los meses son aquellos en los que te cobran el gasto.${S.settings.payDay==='last'||S.settings.payDay>=15?' Como cobras a final de mes, el gasto de marzo lo pagas con la nómina de febrero.':''}</p>
+    </div>
     <label class="check" id="rSubL"><input type="checkbox" id="rSub" ${st.isSub?'checked':''}> Es una suscripción (sale en el resumen de suscripciones)</label>
     ${r?`<label class="check"><input type="checkbox" id="rActive" ${st.active?'checked':''}> Activo (si lo desactivas deja de apuntarse)</label>`:`<p class="hint" style="margin-top:-4px">Se apuntará desde este mes. Si el día ya ha pasado, se añade ahora.</p>`}
     <button class="btn primary block" id="rSave" style="margin-top:6px">${r?'Guardar':'Crear'}</button>
@@ -1079,7 +1110,15 @@ function editRecurring(id, preset={}){
       o.querySelector('#rSubL').style.display=st.type==='gasto'?'':'none'; o.querySelector('#rPocketF').style.display=st.type==='gasto'&&S.pockets.length?'':'none'; };
     draw();
     let mode = st.pct ? 'pct' : 'fix';
-    o.querySelector('#rMode').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; mode=b.dataset.m; o.querySelectorAll('#rMode button').forEach(x=>x.classList.toggle('on',x===b)); o.querySelector('#rAmtF').style.display=mode==='pct'?'none':''; o.querySelector('#rPctF').style.display=mode==='pct'?'':'none'; };
+    let dur = st.untilYm ? 'until' : 'always';
+    const changes = (st.changes||[]).map(c=>({...c}));
+    const drawCh = ()=>{ o.querySelector('#rChList').innerHTML = changes.sort((a,b)=>a.from.localeCompare(b.from)).map((c,k)=>`<div class="item"><div class="body"><div class="t"><span>Desde ${esc(monthLabel(c.from))}</span><span class="num">${eur(c.amount)}</span></div></div><button type="button" class="btn sm ghost" data-k="${k}">Quitar</button></div>`).join(''); };
+    drawCh();
+    o.querySelector('#rChList').onclick=e=>{ const b=e.target.closest('[data-k]'); if(!b) return; changes.splice(+b.dataset.k,1); drawCh(); };
+    o.querySelector('#rChAdd').onclick=()=>{ const f=val('rChFrom'), a=round2(parseAmount(val('rChAmt'))); if(!/^\d{4}-\d{2}$/.test(f)){ toast('Elige el mes desde el que cambia','over'); return; } if(!(a>=0)){ toast('Escribe el nuevo importe','over'); return; }
+      const ex=changes.find(c=>c.from===f); if(ex) ex.amount=a; else changes.push({from:f, amount:a}); o.querySelector('#rChAmt').value=''; drawCh(); };
+    o.querySelector('#rDur').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; dur=b.dataset.d; o.querySelectorAll('#rDur button').forEach(x=>x.classList.toggle('on',x===b)); o.querySelector('#rDurF').style.display = dur==='until' ? '' : 'none'; };
+    o.querySelector('#rMode').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; mode=b.dataset.m; o.querySelectorAll('#rMode button').forEach(x=>x.classList.toggle('on',x===b)); o.querySelector('#rChF').style.display=mode==='pct'?'none':''; o.querySelector('#rAmtF').style.display=mode==='pct'?'none':''; o.querySelector('#rPctF').style.display=mode==='pct'?'':'none'; };
     o.querySelector('#rCat').onchange=e=>{ st.categoryId=e.target.value; if(st.categoryId==='subs') o.querySelector('#rSub').checked=true; };
     o.querySelector('#rType').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; st.type=b.dataset.t; o.querySelectorAll('#rType button').forEach(x=>x.classList.toggle('on',x===b)); o.querySelector('#rMode').style.display=st.type==='gasto'?'':'none'; if(st.type!=='gasto'){ mode='fix'; o.querySelector('#rAmtF').style.display=''; o.querySelector('#rPctF').style.display='none'; } if(st.type==='ingreso') o.querySelector('#rMethod').value='Transferencia'; draw(); };
     o.querySelector('#rSave').onclick=()=>{
@@ -1088,7 +1127,10 @@ function editRecurring(id, preset={}){
       if(usePct && !(pct>0 && pct<=100)){ toast('Escribe un porcentaje entre 1 y 100','over'); return; }
       const name=val('rName').trim(), amount= usePct ? round2(planIncome(currentPlanMonth())*pct/100) : round2(parseAmount(val('rAmt'))), day=Math.min(Math.max(parseInt(val('rDay'))||1,1),31);
       if(!name){ toast('Pon un nombre','over'); return; } if(!usePct && !(amount>0)){ toast('Escribe un importe válido','over'); return; }
-      const data={name,type:st.type,amount,pct,day,categoryId:val('rCat'),accountId:val('rAcc')||'',method:val('rMethod'),pocketId:st.type==='gasto'?(val('rPocket')||''):'',isSub:st.type==='gasto'&&o.querySelector('#rSub').checked};
+      const untilYm = dur==='until' ? (val('rUntil')||'') : '', fromYm = dur==='until' ? (val('rFrom')||'') : '';
+      if(dur==='until' && !untilYm){ toast('Elige el último mes','over'); return; }
+      if(fromYm && untilYm && fromYm>untilYm){ toast('El mes de inicio es posterior al último mes','over'); return; }
+      const data={name,type:st.type,amount,pct,day,fromYm,untilYm,changes: usePct ? [] : changes,categoryId:val('rCat'),accountId:val('rAcc')||'',method:val('rMethod'),pocketId:st.type==='gasto'?(val('rPocket')||''):'',isSub:st.type==='gasto'&&o.querySelector('#rSub').checked};
       if(r){ Object.assign(r,data,{active:o.querySelector('#rActive').checked}); r.sample=false; if(r.active){ const cur=ymOf(todayStr()); if(r.start>cur) r.start=cur; } }
       else S.recurring.push({id:uid(),...data,active:true,start:ymOf(todayStr()),generated:[],sample:false});
       const n=runRecurring(); save(); closeModal(); render(); toast(n?`Guardado · ${n} movimiento${n>1?'s':''} añadido${n>1?'s':''}`:'Guardado','ok'); };
@@ -1674,21 +1716,29 @@ function reconcileBank(all){
 }
 
 // De cada banco, solo la conexión vigente: las caducadas (p. ej. la del panel de Enable Banking, que dura 1 día) se ignoran
+// Cada cuenta o pocket puede llegar por varias conexiones (la del panel de Enable Banking y la de tu página).
+// Se agrupan las que son la misma cuenta y, de cada una, se usa la conexión con los datos más recientes.
 function liveAccounts(list){
-  const now = new Date(), byBank = {};
+  const now = new Date(), out = [];
+  const byBank = {};
   for(const a of list||[]) (byBank[bankBase(a.aspsp)] = byBank[bankBase(a.aspsp)] || []).push(a);
-  const out = [];
-  for(const accs of Object.values(byBank)){
-    // cada conexión (sesión) se reconoce por su fecha de caducidad
-    const sess = {};
-    for(const a of accs) (sess[a.valid_until||'-'] = sess[a.valid_until||'-'] || []).push(a);
-    const score = g => { const valid = g.some(a=>!a.valid_until || new Date(a.valid_until)>now) ? 1 : 0;
-      const fresh = g.reduce((m,a)=>a.balance && a.balance.date && a.balance.date>m ? a.balance.date : m, '');
-      return [valid, fresh, g[0].valid_until||'']; };
-    const best = Object.values(sess).sort((x,y)=>{ const a=score(x), b=score(y); return (b[0]-a[0]) || b[1].localeCompare(a[1]) || b[2].localeCompare(a[2]); })[0];
-    // dentro de la conexión elegida, una cuenta por IBAN (o nombre)
-    const seenK = new Set();
-    for(const a of best){ const k=(a.iban||'').replace(/\s/g,'').toUpperCase() || norm(a.name); if(seenK.has(k)) continue; seenK.add(k); out.push(a); }
+  for(const [bank, accs] of Object.entries(byBank)){
+    const isRev = /revolut/.test(bank);
+    const iban = a => (a.iban||'').replace(/\s/g,'').toUpperCase();
+    const bal = a => a.balance && Number.isFinite(a.balance.amount) ? a.balance.amount.toFixed(2) : '';
+    // misma cuenta: mismo IBAN, mismo nombre o (en bancos sin pockets) mismo saldo
+    const parent = accs.map((_,k)=>k); const find = k => parent[k]===k ? k : (parent[k]=find(parent[k]));
+    const same = (a,b) => {
+      if(isRev){ const ma=isMainRevolut(a), mb=isMainRevolut(b); return ma||mb ? ma&&mb : norm(a.name)===norm(b.name); }
+      return (iban(a) && iban(a)===iban(b)) || norm(a.name)===norm(b.name) || (bal(a) && bal(a)===bal(b));
+    };
+    for(let x=0;x<accs.length;x++) for(let y=x+1;y<accs.length;y++) if(same(accs[x],accs[y])) parent[find(y)]=find(x);
+    const groups = {}; accs.forEach((a,k)=>(groups[find(k)] = groups[find(k)] || []).push(a));
+    const score = a => [ (!a.valid_until || new Date(a.valid_until)>now) ? 1 : 0, (a.balance && a.balance.date) || '', a.valid_until || '' ];
+    for(const g of Object.values(groups)){
+      g.sort((x,y)=>{ const a=score(x), b=score(y); return (b[0]-a[0]) || String(b[1]).localeCompare(String(a[1])) || String(b[2]).localeCompare(String(a[2])); });
+      out.push(g[0]);
+    }
   }
   return out;
 }

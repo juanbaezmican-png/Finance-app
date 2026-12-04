@@ -403,12 +403,12 @@ const ui = { tab:'inicio', month: ymOf(todayStr()), f:{q:'',cat:'',type:'',metho
 const TABS = [
   {id:'inicio', name:'Resumen'},
   {id:'movs', name:'Movimientos'},
-  {id:'pockets', name:'Pockets'},
+  {id:'pockets', name:'Pockets', alt:'Cuentas'},
   {id:'plan', name:'Plan'},
   {id:'ajustes', name:'Ajustes'},
 ];
 function renderNav(){
-  const btns = TABS.map(t=>`<button class="navbtn ${ui.tab===t.id?'active':''}" onclick="App.go('${t.id}')">${ic(t.id)}${t.name}</button>`).join('');
+  const btns = TABS.map(t=>`<button class="navbtn ${ui.tab===t.id?'active':''}" onclick="App.go('${t.id}')">${ic(t.id)}${t.alt && !usesPockets() ? t.alt : t.name}</button>`).join('');
   $('#bottomnav').innerHTML = btns;
   $('#sidebar').innerHTML = `<div class="brand"><div class="logo">€</div>Mis Finanzas</div>${btns}<button class="btn primary addbtn" onclick="App.openMovement()">Añadir movimiento</button><button class="btn addbtn" style="margin-top:8px" onclick="App.scan()">${ic('scan')} Escanear ticket</button>`;
 }
@@ -529,9 +529,22 @@ function viewMovs(){
   <div class="card" style="padding-top:4px">${list.length ? Object.entries(groups).map(([d,ms])=>{ const dt=round2(ms.reduce((a,m)=>a+(m.type==='ingreso'?m.amount:-m.amount),0)); return `<div class="dayhead"><span>${dayLabel(d)}</span><span class="num">${dt>0?'+':''}${eur(dt)}</span></div>${ms.map(movItem).join('')}`; }).join('') : `<div class="empty"><span class="big">${ic('list')}</span>${Object.values(f).some(Boolean)?'Ningún movimiento coincide con los filtros.':'No hay movimientos en '+perLabel(ui.month)+'.'}<br><br><button class="btn primary" onclick="App.openMovement()">+ Añadir movimiento</button></div>`}</div>`;
 }
 
+// ¿Usa pockets? Sí si tiene alguno creado o tiene Revolut conectado
+const usesPockets = () => S.pockets.length>0 || (S.bank?.accounts||[]).some(a=>/revolut/i.test(a.aspsp||''));
+function accountsCard(){
+  const accFlows = id => { let i=0,o=0; for(const m of movsOf(ui.month)) if(m.accountId===id || (id==='revolut' && m.pocketId && !m.accountId)){ if(m.type==='ingreso') i+=m.amount; else o+=m.amount; } return {i,o}; };
+  return `<div class="card section"><h2>Mis cuentas <small>${perLabel(ui.month)}</small></h2><div class="accounts">${S.accounts.map(a=>{ const f=accFlows(a.id);
+    const bal = (S.bank?.accounts||[]).filter(x=>appAccountFor({aspsp:x.aspsp})===a.id && x.balance && Number.isFinite(x.balance.amount)).reduce((s,x)=>s+x.balance.amount,0);
+    const hasBal = (S.bank?.accounts||[]).some(x=>appAccountFor({aspsp:x.aspsp})===a.id && x.balance);
+    const extra = (hasBal?`<div class="flows" style="margin-top:6px"><span class="muted">Saldo en el banco</span><b class="num">${eur(bal)}</b></div>`:'') + (a.id==='traderepublic' && S.goals.length ? `<div class="flows" style="margin-top:6px"><span class="muted">En objetivos</span><b class="num">${eur(S.goals.reduce((x,g)=>x+g.saved,0))}</b></div>`:'');
+    return `<div class="acc" onclick="App.editAccount('${a.id}')"><div class="hd"><div class="ico" style="background:${a.color}22">${a.icon}</div>${esc(a.name)}</div><div class="role">${esc(a.role||'')}</div><div class="flows"><span class="muted">Entradas</span><b class="num green">${eur(f.i)}</b></div><div class="flows" style="margin-top:4px"><span class="muted">Salidas</span><b class="num">${eur(f.o)}</b></div>${extra}</div>`; }).join('')}
+    <div class="acc" style="display:flex;align-items:center;justify-content:center;border-style:dashed;color:var(--muted)" onclick="App.editAccount()">+ Añadir cuenta</div></div></div>`;
+}
 function viewPockets(){
   const total=S.pockets.reduce((a,p)=>a+(alloc(p,ui.month)),0), spent=S.pockets.reduce((a,p)=>a+pocketSpent(p.id,ui.month),0), leftAll=round2(S.pockets.reduce((a,p)=>a+pocketLeft(p,ui.month),0));
   const accFlows = id => { let i=0,o=0; for(const m of movsOf(ui.month)) if(m.accountId===id || (id==='revolut' && m.pocketId && !m.accountId)){ if(m.type==='ingreso') i+=m.amount; else o+=m.amount; } return {i,o}; };
+  if(!usesPockets()) return `${topbar('Cuentas')}${demoBanner()}${accountsCard()}
+  <p class="hint" style="margin:14px 4px 0">¿Usas huchas o pockets en tu banco? <a class="link" href="#" onclick="App.editPocket();return false">Crea uno</a> y aparecerán aquí.</p>`;
   return `${topbar('Pockets')}${demoBanner()}
   <div class="grid g3">
     <div class="card stat hero"><div class="lbl">Queda en pockets</div><div class="val num ${leftAll<0?'red':''}">${eur(leftAll)}</div><div class="sub">${S.pockets.some(p=>pocketBalance(p)!=null)?'saldo real de Revolut':`de ${eur(total)} repartidos este mes`}</div></div>
@@ -548,12 +561,7 @@ function viewPockets(){
       if(stale.length) msg.push(`El permiso de Revolut para ${stale.map(p=>'<b>'+esc(p.name)+'</b>').join(', ')} caducó el ${shortDate(accOf(stale[0]).valid_until.slice(0,10))}: ves sus datos hasta ese día, pero ya no se actualizan.`);
       return msg.length?`<p class="hint red">${msg.join(' ')} Para arreglarlo: Ajustes → Gestionar bancos → Conectar en Revolut, y marca <b>todos</b> los pockets.</p>`:''; })()}<p class="hint">Cada pocket tiene su tarjeta. Al apuntar un gasto elige el pocket y se descontará de aquí. Toca un pocket para ver sus movimientos o editarlo.</p>`
   :`<div class="empty"><span class="big">${ic('wallet')}</span>Aún no tienes pockets. Crea uno por cada pocket de Revolut (p. ej. Súper, Ocio, Comer fuera) con lo que le asignas al mes.<br><br><button class="btn primary" onclick="App.editPocket()">+ Crear pocket</button></div>`}</div>
-  <div class="card section"><h2>Mis cuentas <small>${perLabel(ui.month)}</small></h2><div class="accounts">${S.accounts.map(a=>{ const f=accFlows(a.id);
-    const bal = (S.bank?.accounts||[]).filter(x=>appAccountFor({aspsp:x.aspsp})===a.id && x.balance && Number.isFinite(x.balance.amount)).reduce((s,x)=>s+x.balance.amount,0);
-    const hasBal = (S.bank?.accounts||[]).some(x=>appAccountFor({aspsp:x.aspsp})===a.id && x.balance);
-    const extra = (hasBal?`<div class="flows" style="margin-top:6px"><span class="muted">Saldo en el banco</span><b class="num">${eur(bal)}</b></div>`:'') + (a.id==='traderepublic' && S.goals.length ? `<div class="flows" style="margin-top:6px"><span class="muted">En objetivos</span><b class="num">${eur(S.goals.reduce((x,g)=>x+g.saved,0))}</b></div>`:'');
-    return `<div class="acc" onclick="App.editAccount('${a.id}')"><div class="hd"><div class="ico" style="background:${a.color}22">${a.icon}</div>${esc(a.name)}</div><div class="role">${esc(a.role||'')}</div><div class="flows"><span class="muted">Entradas</span><b class="num green">${eur(f.i)}</b></div><div class="flows" style="margin-top:4px"><span class="muted">Salidas</span><b class="num">${eur(f.o)}</b></div>${extra}</div>`; }).join('')}
-    <div class="acc" style="display:flex;align-items:center;justify-content:center;border-style:dashed;color:var(--muted)" onclick="App.editAccount()">+ Añadir cuenta</div></div></div>`;
+  ${accountsCard()}`;
 }
 
 /* ============ Plan del mes (reparto al cobrar) ============ */

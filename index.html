@@ -240,7 +240,7 @@ textarea.input{border-radius:16px}
 
 /* ============ Utilidades ============ */
 const KEY = 'misfinanzas_v1';
-const APP_VERSION = '2026-12-01.1';
+const APP_VERSION = '2026-12-23.1';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
 const pad = n => String(n).padStart(2,'0');
@@ -618,7 +618,8 @@ function forecastLabel(ym){
 function savingsNow(){
   const tr=(S.bank?.accounts||[]).filter(a=>/trade/i.test(a.aspsp) && a.balance && Number.isFinite(a.balance.amount));
   if(tr.length) return { amount: round2(tr.reduce((s,a)=>s+a.balance.amount,0)), src:'saldo de Trade Republic' };
-  return { amount: round2(S.goals.reduce((s,g)=>s+(+g.saved||0),0)), src:'lo guardado en tus objetivos' };
+  if(S.settings.currentSavings!=null) return { amount: round2(S.settings.currentSavings), src:'tu ahorro actual' };
+  return { amount: round2(S.goals.reduce((s,g)=>s+(+g.saved||0),0)), src: S.goals.length ? 'lo guardado en tus objetivos' : 'tu ahorro actual' };
 }
 function forecastRows(n){
   // Empieza por la próxima nómina (la que estás gastando ya está repartida)
@@ -646,7 +647,7 @@ function forecastCard(){
     <div class="stat"><div class="lbl">Ahorro previsto tras la nómina de ${monthLabel(payMonthOf(rows[rows.length-1].ym))}</div><div class="val num green">${eur(rows[rows.length-1].acc,0)}</div><div class="sub">Partes de ${eur(rows[0].acc-rows[0].saving,0)} (${start.src}${Math.abs(rows[0].acc-rows[0].saving-start.amount)>0.5?', sin lo que ya enviaste este mes':''}) y sumas lo que te sobra cada mes.</div></div>
     ${chart}
     ${rows.map(r=>`<div class="item pi" style="cursor:pointer" onclick="App.setMonth('${r.ym}');window.scrollTo({top:0,behavior:'smooth'})"><div class="body"><div class="t"><span style="text-transform:capitalize">${monthLabel(payMonthOf(r.ym))}${r.label?`<span class="tag rec">${esc(r.label)}</span>`:''}</span><span class="num ${r.saving<0?'red':'green'}">${r.saving>=0?'+':''}${eur(r.saving,0)}</span></div><div class="s"><span>Entra <b class="num">${eur(r.inc,0)}</b> · fijos ${eur(r.fixed,0)} · pockets ${eur(r.pockets,0)}${r.saving<0?` · <span class="red">gastas más de lo que entra</span>`:''}</span><span class="num">${eur(r.acc,0)}</span></div></div></div>`).join('')}
-    <div class="row-btns" style="margin-top:12px"><button class="btn sm" onclick="App.editForecast()">Editar ingresos previstos</button></div>
+    <div class="row-btns" style="margin-top:12px"><button class="btn sm" onclick="App.editForecast()">Editar ingresos previstos</button>${(S.bank?.accounts||[]).some(a=>/trade/i.test(a.aspsp||''))?'':'<button class="btn sm" onclick="App.editSavings()">Ahorro actual</button>'}</div>
     <p class="hint">Toca un mes para ver y ajustar su plan. Los meses futuros copian el reparto del mes anterior.</p></div>`;
 }
 function editForecast(){
@@ -1936,6 +1937,17 @@ window.App = {
     S.movements=S.movements.filter(x=>x.id!==id && !same.includes(x)); save(); closeModal(); render();
     toast(same.length?`Quitados ${same.length+1} traspasos: no cuentan como gasto ni ingreso`:'Quitado: no cuenta como gasto ni ingreso','ok'); }, planSet, planItemMenu, planExtra, editForecast,
   fcMonths(n){ ui.fcN=n; render(); },
+  editSavings(){
+    const v=S.settings.currentSavings;
+    modal('Ahorro actual', `<p class="hint" style="margin-top:0">Escribe cuánto tienes ahorrado hoy en total. La previsión parte de esta cifra y le suma lo que te sobra cada mes.</p>
+      <div class="field" style="margin-top:12px"><input class="input" id="svAmt" inputmode="decimal" placeholder="Ej. 5.000 €" value="${v!=null?fmtNum(v).replace(/\./g,''):''}"></div>
+      <button class="btn primary block" id="svSave">Guardar</button>`, o=>{
+      setTimeout(()=>o.querySelector('#svAmt').focus(),60);
+      o.querySelector('#svSave').onclick=()=>{ const raw=val('svAmt').trim(); const a=raw===''?null:round2(parseAmount(raw));
+        if(raw!=='' && !(a>=0)){ toast('Escribe un importe válido','over'); return; }
+        S.settings.currentSavings=a; save(); closeModal(); render(); toast('Ahorro actual guardado','ok'); };
+    });
+  },
   saveKey(){ const v=(document.getElementById('apiKey')?.value||'').trim(); if(v && !/^sk-ant-/.test(v)){ toast('La clave debería empezar por sk-ant-','over'); return; } S.settings.apiKey=v; save(); render(); toast(v?'Clave guardada':'Clave eliminada','ok'); },
   _state:()=>S, _totals:totals,
 };

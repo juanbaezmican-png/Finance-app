@@ -240,7 +240,7 @@ textarea.input{border-radius:16px}
 
 /* ============ Utilidades ============ */
 const KEY = 'misfinanzas_v1';
-const APP_VERSION = '2026-12-23.1';
+const APP_VERSION = '2026-12-23.2';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
 const pad = n => String(n).padStart(2,'0');
@@ -921,6 +921,7 @@ function viewSettings(){
       <div class="field"><label>Contraseña del servidor (APP_PASSWORD)</label><input class="input" id="syncPass" type="password" autocomplete="off" value="${esc(S.settings.syncPass||'')}"></div>
       <div class="field"><label>Importar movimientos desde</label><input class="input" id="syncFrom" type="date" value="${esc(S.settings.syncFrom||todayStr())}"></div>
       <div class="row-btns"><button class="btn primary" onclick="App.saveSync()">${syncOn()?'Guardar':'Conectar'}</button>${syncOn()?`<button class="btn" onclick="App.bankSync({fromBanks:true})">Sincronizar ahora</button><a class="btn ghost" href="${esc(S.settings.syncUrl)}/connect?t=${encodeURIComponent(S.settings.syncPass)}" target="_blank" rel="noopener">Gestionar bancos</a>`:''}</div>
+      ${syncOn()?'<button class="btn danger block" style="margin-top:10px" onclick="App.disconnectBanks()">Desconectar bancos</button>':''}
       ${syncOn()&&S.bank?`<p class="hint">Última consulta a los bancos: ${S.bank.last_sync?new Date(S.bank.last_sync).toLocaleString('es-ES',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—'} · ${S.bank.accounts.length} cuenta(s)</p>${(S.bank.accounts||[]).filter(a=>a.error).map(a=>`<p class="hint red">${esc(a.aspsp)}: ${esc(a.error)}</p>`).join('')}`:''}
       ${syncOn()&&S.bank&&S.bank.all?`<div class="card" style="background:var(--card2);padding:14px 16px;margin-top:12px"><b>Cuentas conectadas</b>
         ${S.bank.all.map(a=>{ const used=(S.bank.accounts||[]).some(x=>x.uid===a.uid), ign=(S.settings.ignoredAccounts||[]).includes(a.uid);
@@ -1937,6 +1938,16 @@ window.App = {
     S.movements=S.movements.filter(x=>x.id!==id && !same.includes(x)); save(); closeModal(); render();
     toast(same.length?`Quitados ${same.length+1} traspasos: no cuentan como gasto ni ingreso`:'Quitado: no cuenta como gasto ni ingreso','ok'); }, planSet, planItemMenu, planExtra, editForecast,
   fcMonths(n){ ui.fcN=n; render(); },
+  disconnectBanks(){
+    if(!confirm('¿Dejar de sincronizar con tus bancos? La app pasará a modo manual. Tus movimientos, tu plan y tus pockets se quedan. Podrás volver a conectar cuando quieras.')) return;
+    // los gastos fijos de los meses ya pasados llegaron del banco: se marcan como apuntados para que no se dupliquen
+    const cur = ymOf(todayStr());
+    for(const r of S.recurring){ r.generated = r.generated || []; let m = r.start || cur, g = 0; while(m<=cur && g++<240){ if(!r.generated.includes(m)) r.generated.push(m); m = addMonths(m,1); } }
+    delete S.settings.syncUrl; delete S.settings.syncPass;
+    S.bank = null;              // sin saldos del banco: los pockets vuelven a calcularse con tu plan y tus gastos
+    S.settings.bankDisconnectedAt = new Date().toISOString();
+    save(); render(); toast('Bancos desconectados: la app está en modo manual','ok');
+  },
   editSavings(){
     const v=S.settings.currentSavings;
     modal('Ahorro actual', `<p class="hint" style="margin-top:0">Escribe cuánto tienes ahorrado hoy en total. La previsión parte de esta cifra y le suma lo que te sobra cada mes.</p>

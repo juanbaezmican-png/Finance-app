@@ -233,6 +233,7 @@ textarea.input{border-radius:16px}
 <button class="fab" id="fab" aria-label="Añadir movimiento" onclick="App.openMovement()"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
 <input type="file" id="scanFile" accept="image/*,application/pdf" style="display:none">
 <input type="file" id="importFile" accept="application/json,.json" style="display:none">
+<input type="file" id="viewFile" accept="application/json,.json" style="display:none">
 
 <script>
 (function(){
@@ -240,7 +241,7 @@ textarea.input{border-radius:16px}
 
 /* ============ Utilidades ============ */
 const KEY = 'misfinanzas_v1';
-const APP_VERSION = '2026-12-23.2';
+const APP_VERSION = '2026-12-26.1';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36).slice(-4);
 const pad = n => String(n).padStart(2,'0');
@@ -330,7 +331,8 @@ function load(){
   S=defaultState(); return true;
 }
 function migrate(){ const d=defaultState(); for(const k of Object.keys(d)) if(S[k]===undefined) S[k]=d[k]; }
-function save(){ S.settings.updatedAt=new Date().toISOString(); try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ toast('No se pudo guardar: '+e.message,'over'); } if(typeof schedulePush==='function') schedulePush(); }
+let viewing = null; // nombre del archivo que se está viendo (solo lectura)
+function save(){ if(viewing) return; S.settings.updatedAt=new Date().toISOString(); try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ toast('No se pudo guardar: '+e.message,'over'); } if(typeof schedulePush==='function') schedulePush(); }
 
 const cat = id => S.categories.find(c=>c.id===id) || {id, name:'Sin categoría', icon:'❔', color:'#94a3b8', type:'gasto', budget:0};
 const acc = id => S.accounts.find(a=>a.id===id);
@@ -338,6 +340,7 @@ const pocket = id => S.pockets.find(p=>p.id===id);
 
 /* ============ Recurrentes ============ */
 function runRecurring(){
+  if(viewing) return 0;
   // Con los bancos conectados los gastos fijos sirven para planificar: los movimientos reales llegan del banco
   if(S.settings.syncUrl && S.settings.syncPass) return 0;
   const t=todayStr(), cur=ymOf(t); let n=0;
@@ -414,12 +417,14 @@ function renderNav(){
 }
 function monthSel(){ const lbl = payCutoff() ? 'Nómina '+monthName(payMonthOf(ui.month))+(payMonthOf(ui.month).slice(0,4)!==todayStr().slice(0,4)?' '+payMonthOf(ui.month).slice(0,4):'') : monthLabel(ui.month); return `<div class="monthsel"><button onclick="App.month(-1)" aria-label="Mes anterior">‹</button><span>${lbl}</span><button onclick="App.month(1)" aria-label="Mes siguiente">›</button></div>`; }
 function topbar(title, withMonth=true){ return `<div class="topbar"><h1>${title}</h1>${withMonth?monthSel():''}</div>`; }
-function demoBanner(){ return S.settings.demo ? `<div class="demo-banner"><span><span class="lbl">Ejemplo</span>Estás viendo datos de ejemplo.</span><button class="btn sm" onclick="App.clearSample()">Borrar ejemplo y empezar de cero</button></div>` : ''; }
+function demoBanner(){ if(viewing) return `<div class="demo-banner" style="border:2px solid var(--accent)"><span><span class="lbl" style="color:var(--accent)">Solo lectura</span>Estás viendo la copia <b>${esc(viewing)}</b>. Tus datos no se tocan.</span><button class="btn sm primary" onclick="App.exitView()">Volver a mi app</button></div>`;
+  return S.settings.demo ? `<div class="demo-banner"><span><span class="lbl">Ejemplo</span>Estás viendo datos de ejemplo.</span><button class="btn sm" onclick="App.clearSample()">Borrar ejemplo y empezar de cero</button></div>` : ''; }
 
 function render(){
   renderNav();
   const v = {inicio:viewHome, movs:viewMovs, pockets:viewPockets, plan:viewPlan, ajustes:viewSettings}[ui.tab];
-  $('#view').innerHTML = v();
+  // en modo de solo lectura, el aviso con "Volver a mi app" sale en todas las pantallas
+  $('#view').innerHTML = (viewing && !['inicio','pockets'].includes(ui.tab) ? demoBanner() : '') + v();
 }
 
 /* ============ Gráficos SVG ============ */
@@ -949,6 +954,10 @@ function viewSettings(){
       <ol class="hint" style="padding-left:18px;line-height:1.6"><li>Pulsa el botón de abajo (desde el iPhone).</li><li>En Scriptable: <b>+</b> → pega → llámalo “Aviso diario”. Pulsa ▶︎ una vez y permite las notificaciones.</li><li>En Atajos: <b>Automatización</b> → <b>+</b> → <b>Hora del día</b> → elige la hora (p. ej. 21:30), <b>Diariamente</b> y <b>Ejecutar inmediatamente</b> → <b>Siguiente</b>.</li><li>Busca la acción <b>Run Script</b> de Scriptable, elige “Aviso diario” y pulsa <b>OK</b>.</li></ol>
       <button class="btn primary block" style="margin-top:10px" onclick="App.dailyScript()" ${syncOn()?'':'disabled'}>Copiar código del aviso diario</button>
       ${syncOn()?'':'<p class="hint">Primero conecta tu servidor en “Bancos y sincronización”.</p>'}
+    </div>
+    <div class="card"><h2>Ver la copia de otra persona</h2>
+      <p class="hint" style="margin-top:0">Abre el archivo de copia (.json) que te pase alguien y verás su app tal cual, en <b>solo lectura</b>: no se mezcla con tus datos ni se cambia nada. Para volver, pulsa <b>Volver a mi app</b>.</p>
+      <button class="btn" style="margin-top:10px" onclick="document.getElementById('viewFile').click()">Abrir copia (solo lectura)</button>
     </div>
     <div class="card"><h2>Copia de seguridad</h2>
       <p class="hint" style="margin-top:0">Tus datos se guardan en este navegador. Descarga una copia de vez en cuando (o para pasar los datos del ordenador al móvil).</p>
@@ -1948,6 +1957,20 @@ window.App = {
     S.settings.bankDisconnectedAt = new Date().toISOString();
     save(); render(); toast('Bancos desconectados: la app está en modo manual','ok');
   },
+  openView(file){
+    const r=new FileReader();
+    r.onload=()=>{ try{
+        const d=JSON.parse(r.result);
+        if(!d || !Array.isArray(d.movements) || !Array.isArray(d.categories)) throw new Error('El archivo no es una copia de esta app');
+        S=d; migrate();
+        delete S.settings.syncUrl; delete S.settings.syncPass; delete S.settings.apiKey; // nunca conectar con servidores ajenos
+        viewing = file.name.replace(/\.json$/i,'');
+        _ps = { key:'', map:{} }; ui.month=currentPlanMonth(); ui.tab='inicio'; render(); window.scrollTo({top:0});
+        toast('Viendo la copia en solo lectura','ok');
+      }catch(e){ toast('No se pudo abrir: '+e.message,'over'); } };
+    r.readAsText(file);
+  },
+  exitView(){ viewing=null; load(); _ps = { key:'', map:{} }; ui.month=currentPlanMonth(); ui.tab='ajustes'; render(); window.scrollTo({top:0}); toast('De vuelta en tu app','ok'); },
   editSavings(){
     const v=S.settings.currentSavings;
     modal('Ahorro actual', `<p class="hint" style="margin-top:0">Escribe cuánto tienes ahorrado hoy en total. La previsión parte de esta cifra y le suma lo que te sobra cada mes.</p>
@@ -1964,6 +1987,7 @@ window.App = {
 };
 
 document.getElementById('scanFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) onScanFile(f); e.target.value=''; });
+document.getElementById('viewFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) App.openView(f); e.target.value=''; });
 document.getElementById('importFile').addEventListener('change',e=>{ const f=e.target.files[0]; if(f) importBackup(f); e.target.value=''; });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeModal(); });
 
